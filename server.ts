@@ -8,11 +8,13 @@ import { createServer as createViteServer } from 'vite';
 import { Server } from 'socket.io';
 import { createServer } from 'http';
 import { v4 as uuidv4 } from 'uuid';
+import dotenv from 'dotenv';
 import {
   ClientIdentityPayload,
   GameState,
   JoinPayload,
   LobbyInitPayload,
+  OrbVisualStyle,
   RoomInfo,
   SpectateInitPayload,
   WORLD_SIZE,
@@ -23,6 +25,8 @@ import {
   ORB_SPAWN_RATE,
 } from './src/shared/types.ts';
 import { sanitizeAvatarUrl, sanitizeNickname } from './src/shared/security.ts';
+
+dotenv.config({ path: '../.env' });
 
 const app = express();
 const httpServer = createServer(app);
@@ -47,6 +51,7 @@ type RoomConfig = {
   id: string;
   name: string;
   maxPlayers: number;
+  orbStyle: OrbVisualStyle;
 };
 
 type RoomRuntime = RoomConfig & {
@@ -54,9 +59,9 @@ type RoomRuntime = RoomConfig & {
 };
 
 const ROOM_CONFIGS: RoomConfig[] = [
-  { id: 'arena-1', name: 'Arena 1', maxPlayers: 8 },
-  { id: 'arena-2', name: 'Arena 2', maxPlayers: 8 },
-  { id: 'arena-3', name: 'Arena 3', maxPlayers: 8 },
+  { id: 'arena-1', name: 'Neon Nexus', maxPlayers: 16, orbStyle: 'dot' },
+  { id: 'arena-2', name: 'Apple Rush', maxPlayers: 16, orbStyle: 'apple' },
+  { id: 'arena-3', name: 'Leaf Valley', maxPlayers: 16, orbStyle: 'leaf' },
 ];
 
 const createGameState = (): GameState => ({
@@ -71,7 +76,13 @@ const rooms: Record<string, RoomRuntime> = Object.fromEntries(
 
 const socketRooms = new Map<string, string>();
 const socketModes = new Map<string, 'playing' | 'spectating' | 'lobby'>();
+const reportedMatchSockets = new Set<string>();
 const MAX_SEGMENTS_FROM_CLIENT = 2500;
+
+const STATS_ENDPOINT = process.env.SLITHER_STATS_INGEST_URL
+  || `${(process.env.APP_URL || 'http://127.0.0.1').replace(/\/$/, '')}/chat/api/internal/slither/match`;
+
+const INTERNAL_SECRET = process.env.CHAT_INTERNAL_SECRET || '';
 
 function sanitizeClientSegments(segments: unknown) {
   if (!Array.isArray(segments)) return [] as { x: number; y: number }[];
@@ -102,6 +113,7 @@ function getRoomSummaries(): RoomInfo[] {
     name: room.name,
     currentPlayers: getRoomPopulation(room.id),
     maxPlayers: room.maxPlayers,
+    orbStyle: room.orbStyle,
     previewPlayers: Object.values(rooms[room.id]?.state.players ?? {})
       .filter((entry) => entry.state === 'alive')
       .sort((a, b) => b.score - a.score)
@@ -159,6 +171,13 @@ function sanitizeIdentity(identity?: ClientIdentityPayload) {
   const authUserId = typeof identity?.authUserId === 'string' && identity.authUserId.length <= 128
     ? identity.authUserId
     : null;
+  const authToken = typeof identity?.authToken === 'string' && identity.authToken.length <= 4096
+    ? identity.authToken
+    : null;
+
+  if (authToken) {
+    // Reserved for future Laravel token verification on join.
+  }
 
   return {
     nickname: safeNickname,
@@ -184,6 +203,66 @@ function removePlayerFromRoom(socketId: string, dropOrbs: boolean) {
   }
 }
 
+function didPlayerWinInRoom(playerId: string, roomId: string): boolean {
+  const room = rooms[roomId];
+  if (!room) return false;
+
+  const board = Object.values(room.state.players)
+    .filter((entry) => entry.state === 'alive')
+    .sort((a, b) => b.score - a.score);
+
+  return board.length > 0 && board[0].id === playerId;
+}
+
+async function reportMatchResult(socketId: string, roomId: string, score: number, isWin: boolean) {
+  if (reportedMatchSockets.has(socketId)) return;
+
+  const room = rooms[roomId];
+  const player = room?.state.players[socketId];
+  if (!player?.authUserId) return;
+  if (!INTERNAL_SECRET) return;
+
+  reportedMatchSockets.add(socketId);
+
+  try {
+    await fetch(STATS_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Chat-Internal-Secret': INTERNAL_SECRET,
+      },
+      body: JSON.stringify({
+        authUserId: player.authUserId,
+        nickname: player.name,
+        avatarUrl: player.avatarUrl ?? null,
+        score: Math.max(0, Math.floor(score)),
+        isWin,
+        roomId,
+        playedAt: new Date().toISOString(),
+      }),
+    });
+  } catch (error) {
+    console.error('Failed to ingest slither match stats:', error);
+  }
+}
+
+function findActiveSocketByAuthUserId(authUserId: string, exceptSocketId?: string): string | null {
+  for (const roomConfig of ROOM_CONFIGS) {
+    const room = rooms[roomConfig.id];
+    if (!room) continue;
+
+    for (const [socketId, player] of Object.entries(room.state.players)) {
+      if (socketId === exceptSocketId) continue;
+      if (player.state !== 'alive') continue;
+      if (player.authUserId && player.authUserId === authUserId) {
+        return socketId;
+      }
+    }
+  }
+
+  return null;
+}
+
 io.on('connection', (socket) => {
   console.log('Player connected:', socket.id);
   socketModes.set(socket.id, 'lobby');
@@ -194,6 +273,18 @@ io.on('connection', (socket) => {
   });
 
   socket.on('join', (payload?: JoinPayload) => {
+    reportedMatchSockets.delete(socket.id);
+    const identity = sanitizeIdentity(payload?.identity);
+
+    if (identity.authUserId) {
+      const duplicateSocketId = findActiveSocketByAuthUserId(identity.authUserId, socket.id);
+      if (duplicateSocketId) {
+        socket.emit('join_error', 'You are already in game in another tab/browser.');
+        socket.emit('rooms_update', getRoomSummaries());
+        return;
+      }
+    }
+
     const currentRoomId = socketRooms.get(socket.id);
     const preferredRoomId = typeof payload?.roomId === 'string' ? payload.roomId : undefined;
     const selectedRoom = selectRoom(socket.id, preferredRoomId);
@@ -216,7 +307,6 @@ io.on('connection', (socket) => {
     socketRooms.set(socket.id, selectedRoom.id);
     socketModes.set(socket.id, 'playing');
 
-    const identity = sanitizeIdentity(payload?.identity);
     const color = COLORS[Math.floor(Math.random() * COLORS.length)];
     const startX = (Math.random() - 0.5) * (WORLD_SIZE - 20);
     const startY = (Math.random() - 0.5) * (WORLD_SIZE - 20);
@@ -244,7 +334,12 @@ io.on('connection', (socket) => {
       inputs: { left: false, right: false, boost: false },
     };
 
-    socket.emit('init', { id: socket.id, roomId: selectedRoom.id, mode: 'playing' });
+    socket.emit('init', {
+      id: socket.id,
+      roomId: selectedRoom.id,
+      mode: 'playing',
+      orbStyle: selectedRoom.orbStyle,
+    });
     socket.emit('state', selectedRoom.state);
     emitRoomsUpdate();
   });
@@ -269,7 +364,11 @@ io.on('connection', (socket) => {
     socketRooms.set(socket.id, selectedRoom.id);
     socketModes.set(socket.id, 'spectating');
 
-    const initPayload: SpectateInitPayload = { roomId: selectedRoom.id, mode: 'spectating' };
+    const initPayload: SpectateInitPayload = {
+      roomId: selectedRoom.id,
+      mode: 'spectating',
+      orbStyle: selectedRoom.orbStyle,
+    };
     socket.emit('spectate_init', initPayload);
     socket.emit('state', selectedRoom.state);
     emitRoomsUpdate();
@@ -277,6 +376,15 @@ io.on('connection', (socket) => {
 
   socket.on('leave_to_lobby', () => {
     const currentRoomId = socketRooms.get(socket.id);
+
+    if (currentRoomId && socketModes.get(socket.id) === 'playing') {
+      const room = rooms[currentRoomId];
+      const player = room?.state.players[socket.id];
+      if (player) {
+        const isWin = didPlayerWinInRoom(socket.id, currentRoomId);
+        void reportMatchResult(socket.id, currentRoomId, player.score, isWin);
+      }
+    }
 
     removePlayerFromRoom(socket.id, false);
 
@@ -321,6 +429,7 @@ io.on('connection', (socket) => {
       player.isBoosting = Boolean(data.isBoosting);
       
       if (data.state === 'dead') {
+        void reportMatchResult(socket.id, roomId, player.score, false);
         player.state = 'dead';
         // Drop orbs
         player.segments.forEach((seg, i) => {
@@ -345,9 +454,21 @@ io.on('connection', (socket) => {
   socket.on('disconnect', () => {
     console.log('Player disconnected:', socket.id);
     const shouldDrop = socketModes.get(socket.id) === 'playing';
+
+    const roomId = socketRooms.get(socket.id);
+    if (shouldDrop && roomId) {
+      const room = rooms[roomId];
+      const player = room?.state.players[socket.id];
+      if (player) {
+        const isWin = didPlayerWinInRoom(socket.id, roomId);
+        void reportMatchResult(socket.id, roomId, player.score, isWin);
+      }
+    }
+
     removePlayerFromRoom(socket.id, shouldDrop);
     socketRooms.delete(socket.id);
     socketModes.delete(socket.id);
+    reportedMatchSockets.delete(socket.id);
     emitRoomsUpdate();
   });
 });
@@ -381,7 +502,14 @@ setInterval(() => {
       .filter(p => p.state === 'alive')
       .sort((a, b) => b.score - a.score)
       .slice(0, 10)
-      .map(p => ({ id: p.id, name: p.name, score: Math.floor(p.score), color: p.color }));
+      .map(p => ({
+        id: p.id,
+        name: p.name,
+        score: Math.floor(p.score),
+        color: p.color,
+        avatarUrl: p.avatarUrl ?? null,
+        authUserId: p.authUserId ?? null,
+      }));
 
     // Broadcast room state only to room members
     io.to(room.id).emit('state', room.state);

@@ -35,11 +35,15 @@ export type Orb = {
   color: string;
 };
 
+export type OrbVisualStyle = 'dot' | 'apple' | 'leaf';
+
 export type LeaderboardEntry = {
   id: string;
   name: string;
   score: number;
   color: string;
+  avatarUrl?: string | null;
+  authUserId?: string | null;
 };
 
 export type RoomInfo = {
@@ -48,17 +52,20 @@ export type RoomInfo = {
   currentPlayers: number;
   maxPlayers: number;
   previewPlayers: string[];
+  orbStyle: OrbVisualStyle;
 };
 
 export type InitPayload = {
   id: string;
   roomId: string;
   mode?: 'playing';
+  orbStyle?: OrbVisualStyle;
 };
 
 export type SpectateInitPayload = {
   roomId: string;
   mode: 'spectating';
+  orbStyle?: OrbVisualStyle;
 };
 
 export type LobbyInitPayload = {
@@ -69,6 +76,7 @@ export type ClientIdentityPayload = {
   nickname?: string;
   avatarUrl?: string;
   authUserId?: string;
+  authToken?: string;
 };
 
 export type JoinPayload = {
@@ -79,6 +87,7 @@ export type JoinPayload = {
 export const WORLD_CONFIG = GAME_CONFIG;
 
 export const WORLD_SIZE = WORLD_CONFIG.size;
+export const ORB_VISUAL_STYLE = WORLD_CONFIG.orbVisualStyle;
 export const BASE_SPEED = 15;
 export const BOOST_SPEED = 30;
 export const TICK_RATE = 60; // 60 updates per second

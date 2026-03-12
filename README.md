@@ -48,4 +48,27 @@ The client is ready to hydrate identity from:
 
 `window.__LARAVEL_AUTH_USER__ = { id, nickname|name, avatar|avatarUrl }`
 
+or from a Cursor.style payload:
+
+`window.__CURSOR_STYLE_AUTH__ = { token, user: { id, nickname|name, avatar|avatarUrl } }`
+
 When present, join payload includes this identity and the UI locks nickname editing.
+
+## Cursor.style integration plan
+
+Phase 1 (ready now):
+
+- Embed game frontend inside Cursor.style as a dedicated page/folder module.
+- Inject authenticated user payload into `window.__CURSOR_STYLE_AUTH__` before boot.
+- Pass token into socket auth handshake for server-side verification wiring.
+
+Phase 2 (next step):
+
+- Verify auth token on game server against Laravel auth service.
+- Reject `join` for unauthenticated users in production mode.
+
+Phase 3 (leaderboard persistence):
+
+- MySQL: source of truth for registered users and persistent leaderboard stats.
+- MongoDB: optional session/event stream and match telemetry (non-authoritative analytics).
+- Game server writes leaderboard snapshots/events through a controlled service layer.

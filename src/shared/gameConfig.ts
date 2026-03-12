@@ -10,6 +10,7 @@ export type WorldPreset = {
   minZoom: number;
   maxZoom: number;
   zoomStep: number;
+  orbVisualStyle: 'dot' | 'apple';
 };
 
 export const WORLD_PRESETS = {
@@ -20,6 +21,7 @@ export const WORLD_PRESETS = {
     minZoom: 0.75,
     maxZoom: 1.8,
     zoomStep: 0.1,
+    orbVisualStyle: 'apple',
   },
   medium: {
     size: 300,
@@ -28,6 +30,7 @@ export const WORLD_PRESETS = {
     minZoom: 0.75,
     maxZoom: 1.8,
     zoomStep: 0.1,
+    orbVisualStyle: 'apple',
   },
   large: {
     size: 420,
@@ -36,6 +39,7 @@ export const WORLD_PRESETS = {
     minZoom: 0.65,
     maxZoom: 2,
     zoomStep: 0.1,
+    orbVisualStyle: 'apple',
   },
 } as const satisfies Record<string, WorldPreset>;
 

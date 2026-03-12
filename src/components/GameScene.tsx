@@ -6,15 +6,16 @@
 import { useEffect, useRef, useState, useMemo } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { useGameStore, globalGameState } from '../store/gameStore';
-import { WORLD_SIZE, TURN_SPEED, BOOST_SPEED, BASE_SPEED, WORLD_CONFIG, clamp } from '../shared/types';
+import { WORLD_SIZE, TURN_SPEED, BOOST_SPEED, BASE_SPEED, WORLD_CONFIG, clamp, type OrbVisualStyle } from '../shared/types';
 import * as THREE from 'three';
-import { Sphere, Grid } from '@react-three/drei';
+import { Sphere, Grid, Text } from '@react-three/drei';
 
 const localCollectedOrbs = new Set<string>();
 
-function Snake({ playerId, color, isLocal }: { playerId: string, color: string, isLocal: boolean }) {
+function Snake({ playerId, color, isLocal, name }: { playerId: string, color: string, isLocal: boolean, name: string }) {
   const bodyRef = useRef<THREE.InstancedMesh>(null);
   const headRef = useRef<THREE.Mesh>(null);
+  const nameRef = useRef<THREE.Object3D>(null);
   const dummy = useMemo(() => new THREE.Object3D(), []);
   const currentPositions = useRef<{x: number, y: number}[]>([]);
 
@@ -27,6 +28,9 @@ function Snake({ playerId, color, isLocal }: { playerId: string, color: string, 
     if (!player || player.segments.length === 0) {
       bodyRef.current.count = 0;
       headRef.current.visible = false;
+      if (nameRef.current) {
+        nameRef.current.visible = false;
+      }
       return;
     }
     
@@ -64,6 +68,10 @@ function Snake({ playerId, color, isLocal }: { playerId: string, color: string, 
       
       if (i === 0) {
         headRef.current.position.set(curr.x, curr.y, 0.5);
+        if (!isLocal && nameRef.current) {
+          nameRef.current.visible = true;
+          nameRef.current.position.set(curr.x, curr.y - 1.9, 0.7);
+        }
       } else {
         dummy.position.set(curr.x, curr.y, 0.5);
         dummy.updateMatrix();
@@ -112,40 +120,362 @@ function Snake({ playerId, color, isLocal }: { playerId: string, color: string, 
           }}
         />
       </instancedMesh>
+      {!isLocal && (
+        <Text
+          ref={nameRef as any}
+          fontSize={0.9}
+          color="#f8fbff"
+          anchorX="center"
+          anchorY="middle"
+          outlineWidth={0.08}
+          outlineColor="#0b0f1f"
+        >
+          {name}
+        </Text>
+      )}
     </group>
   );
 }
 
-function Orbs() {
-  const meshRef = useRef<THREE.InstancedMesh>(null);
+function Orbs({ orbStyle }: { orbStyle: OrbVisualStyle }) {
+  const dotMeshRef = useRef<THREE.InstancedMesh>(null);
+  const appleCoreRef = useRef<THREE.InstancedMesh>(null);
+  const appleLeftLobeRef = useRef<THREE.InstancedMesh>(null);
+  const appleRightLobeRef = useRef<THREE.InstancedMesh>(null);
+  const appleStemRef = useRef<THREE.InstancedMesh>(null);
+  const appleLeafRef = useRef<THREE.InstancedMesh>(null);
+  const appleDimpleRef = useRef<THREE.InstancedMesh>(null);
+  const roomLeafBodyRef = useRef<THREE.InstancedMesh>(null);
+  const roomLeafVeinRef = useRef<THREE.InstancedMesh>(null);
   const dummy = useMemo(() => new THREE.Object3D(), []);
+  const coreDummy = useMemo(() => new THREE.Object3D(), []);
+  const leftLobeDummy = useMemo(() => new THREE.Object3D(), []);
+  const rightLobeDummy = useMemo(() => new THREE.Object3D(), []);
+  const stemDummy = useMemo(() => new THREE.Object3D(), []);
+  const leafDummy = useMemo(() => new THREE.Object3D(), []);
+  const dimpleDummy = useMemo(() => new THREE.Object3D(), []);
   const colorObj = useMemo(() => new THREE.Color(), []);
+  const stemColor = useMemo(() => new THREE.Color('#8B5A2B'), []);
+  const leafColor = useMemo(() => new THREE.Color('#4ADE80'), []);
+  const dimpleColor = useMemo(() => new THREE.Color('#5a1020'), []);
+  const roomLeafColor = useMemo(() => new THREE.Color('#6fd56e'), []);
+  const roomLeafVeinColor = useMemo(() => new THREE.Color('#2f8f2f'), []);
 
   useFrame(() => {
-    if (!meshRef.current) return;
+    const useAppleStyle = orbStyle === 'apple';
+    const useLeafStyle = orbStyle === 'leaf';
+    const useDotStyle = !useAppleStyle && !useLeafStyle;
+
+    const dotMesh = dotMeshRef.current;
+    const coreMesh = appleCoreRef.current;
+    const leftLobeMesh = appleLeftLobeRef.current;
+    const rightLobeMesh = appleRightLobeRef.current;
+    const roomLeafBodyMesh = roomLeafBodyRef.current;
+    const roomLeafVeinMesh = roomLeafVeinRef.current;
+
+    if (useDotStyle && !dotMesh) return;
+    if (useAppleStyle && (!coreMesh || !leftLobeMesh || !rightLobeMesh)) return;
+    if (useLeafStyle && (!roomLeafBodyMesh || !roomLeafVeinMesh)) return;
+
     const gs = globalGameState.current;
     if (!gs) return;
+
+    const stemMesh = appleStemRef.current;
+    const leafMesh = appleLeafRef.current;
+    const dimpleMesh = appleDimpleRef.current;
 
     let i = 0;
     for (const orbId in gs.orbs) {
       if (localCollectedOrbs.has(orbId)) continue;
       const orb = gs.orbs[orbId];
+
       dummy.position.set(orb.x, orb.y, 0.5);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(useAppleStyle ? 1.04 : 1, 1, useAppleStyle ? 0.86 : 1);
       dummy.updateMatrix();
-      meshRef.current.setMatrixAt(i, dummy.matrix);
       colorObj.set(orb.color);
-      meshRef.current.setColorAt(i, colorObj);
+
+      if (useAppleStyle && coreMesh && leftLobeMesh && rightLobeMesh) {
+        coreDummy.position.set(orb.x, orb.y - 0.06, 0.5);
+        coreDummy.rotation.set(-1.05, 0.06, 0);
+        coreDummy.scale.set(0.96, 1.08, 0.78);
+        coreDummy.updateMatrix();
+        coreMesh.setMatrixAt(i, coreDummy.matrix);
+        coreMesh.setColorAt(i, colorObj);
+
+        leftLobeDummy.position.set(orb.x - 0.2, orb.y + 0.08, 0.5);
+        leftLobeDummy.rotation.set(-1.05, 0.08, -0.08);
+        leftLobeDummy.scale.set(0.66, 0.64, 0.62);
+        leftLobeDummy.updateMatrix();
+        leftLobeMesh.setMatrixAt(i, leftLobeDummy.matrix);
+        leftLobeMesh.setColorAt(i, colorObj);
+
+        rightLobeDummy.position.set(orb.x + 0.2, orb.y + 0.08, 0.5);
+        rightLobeDummy.rotation.set(-1.05, -0.08, 0.08);
+        rightLobeDummy.scale.set(0.66, 0.64, 0.62);
+        rightLobeDummy.updateMatrix();
+        rightLobeMesh.setMatrixAt(i, rightLobeDummy.matrix);
+        rightLobeMesh.setColorAt(i, colorObj);
+      } else if (useLeafStyle && roomLeafBodyMesh && roomLeafVeinMesh) {
+        const tilt = (i % 5) * 0.18;
+
+        leafDummy.position.set(orb.x, orb.y + 0.06, 0.66);
+        leafDummy.rotation.set(-1.22, 0.08, 0.55 + tilt);
+        leafDummy.scale.set(0.78, 1.08, 0.45);
+        leafDummy.updateMatrix();
+        roomLeafBodyMesh.setMatrixAt(i, leafDummy.matrix);
+        roomLeafBodyMesh.setColorAt(i, roomLeafColor);
+
+        stemDummy.position.set(orb.x - 0.04, orb.y + 0.02, 0.65);
+        stemDummy.rotation.set(-1.22, 0.08, 0.55 + tilt);
+        stemDummy.scale.set(1, 1.05, 0.8);
+        stemDummy.updateMatrix();
+        roomLeafVeinMesh.setMatrixAt(i, stemDummy.matrix);
+        roomLeafVeinMesh.setColorAt(i, roomLeafVeinColor);
+      } else if (dotMesh) {
+        dotMesh.setMatrixAt(i, dummy.matrix);
+        dotMesh.setColorAt(i, colorObj);
+      }
+
+      if (useAppleStyle && stemMesh && leafMesh && dimpleMesh) {
+        const wobble = (i % 3) * 0.13;
+
+        stemDummy.position.set(orb.x - 0.02, orb.y + 0.15, 0.86);
+        stemDummy.rotation.set(-1.28, 0.1, -0.35 + wobble * 0.25);
+        stemDummy.scale.set(1, 1.12, 1);
+        stemDummy.updateMatrix();
+        stemMesh.setMatrixAt(i, stemDummy.matrix);
+        stemMesh.setColorAt(i, stemColor);
+
+        leafDummy.position.set(orb.x + 0.19, orb.y + 0.17, 0.87);
+        leafDummy.rotation.set(-1.22, wobble * 0.2, 1.05 + wobble * 0.25);
+        leafDummy.scale.set(1, 1.08, 0.62);
+        leafDummy.updateMatrix();
+        leafMesh.setMatrixAt(i, leafDummy.matrix);
+        leafMesh.setColorAt(i, leafColor);
+
+        dimpleDummy.position.set(orb.x, orb.y + 0.11, 0.79);
+        dimpleDummy.rotation.set(-1.1, 0, 0);
+        dimpleDummy.scale.set(1, 0.6, 0.45);
+        dimpleDummy.updateMatrix();
+        dimpleMesh.setMatrixAt(i, dimpleDummy.matrix);
+        dimpleMesh.setColorAt(i, dimpleColor);
+      }
+
       i++;
     }
-    meshRef.current.count = i;
-    meshRef.current.instanceMatrix.needsUpdate = true;
-    if (meshRef.current.instanceColor) {
-      meshRef.current.instanceColor.needsUpdate = true;
+
+    if (useAppleStyle && coreMesh && leftLobeMesh && rightLobeMesh) {
+      coreMesh.count = i;
+      leftLobeMesh.count = i;
+      rightLobeMesh.count = i;
+
+      coreMesh.instanceMatrix.needsUpdate = true;
+      leftLobeMesh.instanceMatrix.needsUpdate = true;
+      rightLobeMesh.instanceMatrix.needsUpdate = true;
+
+      if (coreMesh.instanceColor) {
+        coreMesh.instanceColor.needsUpdate = true;
+      }
+      if (leftLobeMesh.instanceColor) {
+        leftLobeMesh.instanceColor.needsUpdate = true;
+      }
+      if (rightLobeMesh.instanceColor) {
+        rightLobeMesh.instanceColor.needsUpdate = true;
+      }
+      if (roomLeafBodyMesh) roomLeafBodyMesh.count = 0;
+      if (roomLeafVeinMesh) roomLeafVeinMesh.count = 0;
+      if (dotMesh) dotMesh.count = 0;
+    } else if (useLeafStyle && roomLeafBodyMesh && roomLeafVeinMesh) {
+      roomLeafBodyMesh.count = i;
+      roomLeafVeinMesh.count = i;
+      roomLeafBodyMesh.instanceMatrix.needsUpdate = true;
+      roomLeafVeinMesh.instanceMatrix.needsUpdate = true;
+      if (roomLeafBodyMesh.instanceColor) {
+        roomLeafBodyMesh.instanceColor.needsUpdate = true;
+      }
+      if (roomLeafVeinMesh.instanceColor) {
+        roomLeafVeinMesh.instanceColor.needsUpdate = true;
+      }
+
+      if (coreMesh) coreMesh.count = 0;
+      if (leftLobeMesh) leftLobeMesh.count = 0;
+      if (rightLobeMesh) rightLobeMesh.count = 0;
+      if (appleStemRef.current) appleStemRef.current.count = 0;
+      if (appleLeafRef.current) appleLeafRef.current.count = 0;
+      if (appleDimpleRef.current) appleDimpleRef.current.count = 0;
+      if (dotMesh) dotMesh.count = 0;
+    } else if (dotMesh) {
+      dotMesh.count = i;
+      dotMesh.instanceMatrix.needsUpdate = true;
+      if (dotMesh.instanceColor) {
+        dotMesh.instanceColor.needsUpdate = true;
+      }
+
+      if (coreMesh) coreMesh.count = 0;
+      if (leftLobeMesh) leftLobeMesh.count = 0;
+      if (rightLobeMesh) rightLobeMesh.count = 0;
+      if (appleStemRef.current) appleStemRef.current.count = 0;
+      if (appleLeafRef.current) appleLeafRef.current.count = 0;
+      if (appleDimpleRef.current) appleDimpleRef.current.count = 0;
+      if (roomLeafBodyMesh) roomLeafBodyMesh.count = 0;
+      if (roomLeafVeinMesh) roomLeafVeinMesh.count = 0;
+    }
+
+    if (useAppleStyle && stemMesh && leafMesh && dimpleMesh) {
+      stemMesh.count = i;
+      leafMesh.count = i;
+      dimpleMesh.count = i;
+      stemMesh.instanceMatrix.needsUpdate = true;
+      leafMesh.instanceMatrix.needsUpdate = true;
+      dimpleMesh.instanceMatrix.needsUpdate = true;
+      if (stemMesh.instanceColor) {
+        stemMesh.instanceColor.needsUpdate = true;
+      }
+      if (leafMesh.instanceColor) {
+        leafMesh.instanceColor.needsUpdate = true;
+      }
+      if (dimpleMesh.instanceColor) {
+        dimpleMesh.instanceColor.needsUpdate = true;
+      }
     }
   });
 
+  if (orbStyle === 'apple') {
+    return (
+      <group>
+        <instancedMesh ref={appleCoreRef} args={[null as any, null as any, 1000]} castShadow receiveShadow frustumCulled={false}>
+          <sphereGeometry args={[0.5, 18, 18]} />
+          <meshStandardMaterial
+            roughness={0.45}
+            metalness={0.1}
+            toneMapped={false}
+            onBeforeCompile={(shader) => {
+              shader.fragmentShader = shader.fragmentShader.replace(
+                '#include <emissivemap_fragment>',
+                `
+                #include <emissivemap_fragment>
+                float highlight = smoothstep(0.18, 0.9, diffuseColor.r + diffuseColor.g + diffuseColor.b);
+                totalEmissiveRadiance += diffuseColor.rgb * (0.62 + highlight * 0.4);
+                `
+              );
+            }}
+          />
+        </instancedMesh>
+
+        <instancedMesh ref={appleLeftLobeRef} args={[null as any, null as any, 1000]} castShadow receiveShadow frustumCulled={false}>
+          <sphereGeometry args={[0.5, 18, 18]} />
+          <meshStandardMaterial
+            roughness={0.45}
+            metalness={0.1}
+            toneMapped={false}
+            onBeforeCompile={(shader) => {
+              shader.fragmentShader = shader.fragmentShader.replace(
+                '#include <emissivemap_fragment>',
+                `
+                #include <emissivemap_fragment>
+                float highlight = smoothstep(0.18, 0.9, diffuseColor.r + diffuseColor.g + diffuseColor.b);
+                totalEmissiveRadiance += diffuseColor.rgb * (0.62 + highlight * 0.4);
+                `
+              );
+            }}
+          />
+        </instancedMesh>
+
+        <instancedMesh ref={appleRightLobeRef} args={[null as any, null as any, 1000]} castShadow receiveShadow frustumCulled={false}>
+          <sphereGeometry args={[0.5, 16, 16]} />
+          <meshStandardMaterial
+            roughness={0.45}
+            metalness={0.1}
+            toneMapped={false}
+            onBeforeCompile={(shader) => {
+              shader.fragmentShader = shader.fragmentShader.replace(
+                '#include <emissivemap_fragment>',
+                `
+                #include <emissivemap_fragment>
+                float highlight = smoothstep(0.18, 0.9, diffuseColor.r + diffuseColor.g + diffuseColor.b);
+                totalEmissiveRadiance += diffuseColor.rgb * (0.62 + highlight * 0.4);
+                `
+              );
+            }}
+          />
+        </instancedMesh>
+
+        <instancedMesh ref={appleStemRef} args={[null as any, null as any, 1000]} castShadow receiveShadow frustumCulled={false}>
+          <cylinderGeometry args={[0.05, 0.07, 0.36, 8]} />
+          <meshStandardMaterial
+            roughness={0.7}
+            metalness={0.05}
+            toneMapped={false}
+            onBeforeCompile={(shader) => {
+              shader.fragmentShader = shader.fragmentShader.replace(
+                '#include <emissivemap_fragment>',
+                `
+                #include <emissivemap_fragment>
+                totalEmissiveRadiance += diffuseColor.rgb * 0.18;
+                `
+              );
+            }}
+          />
+        </instancedMesh>
+
+        <instancedMesh ref={appleLeafRef} args={[null as any, null as any, 1000]} castShadow receiveShadow frustumCulled={false}>
+          <coneGeometry args={[0.16, 0.34, 10]} />
+          <meshStandardMaterial
+            roughness={0.5}
+            metalness={0.08}
+            toneMapped={false}
+            onBeforeCompile={(shader) => {
+              shader.fragmentShader = shader.fragmentShader.replace(
+                '#include <emissivemap_fragment>',
+                `
+                #include <emissivemap_fragment>
+                totalEmissiveRadiance += diffuseColor.rgb * 0.55;
+                `
+              );
+            }}
+          />
+        </instancedMesh>
+
+        <instancedMesh ref={appleDimpleRef} args={[null as any, null as any, 1000]} castShadow receiveShadow frustumCulled={false}>
+          <sphereGeometry args={[0.14, 10, 10]} />
+          <meshStandardMaterial roughness={0.85} metalness={0} toneMapped={false} />
+        </instancedMesh>
+      </group>
+    );
+  }
+
+  if (orbStyle === 'leaf') {
+    return (
+      <group>
+        <instancedMesh ref={roomLeafBodyRef} args={[null as any, null as any, 1000]} castShadow receiveShadow frustumCulled={false}>
+          <coneGeometry args={[0.24, 0.62, 12]} />
+          <meshStandardMaterial
+            roughness={0.58}
+            metalness={0.04}
+            toneMapped={false}
+            onBeforeCompile={(shader) => {
+              shader.fragmentShader = shader.fragmentShader.replace(
+                '#include <emissivemap_fragment>',
+                `
+                #include <emissivemap_fragment>
+                totalEmissiveRadiance += diffuseColor.rgb * 0.42;
+                `
+              );
+            }}
+          />
+        </instancedMesh>
+
+        <instancedMesh ref={roomLeafVeinRef} args={[null as any, null as any, 1000]} castShadow receiveShadow frustumCulled={false}>
+          <cylinderGeometry args={[0.02, 0.03, 0.42, 8]} />
+          <meshStandardMaterial roughness={0.72} metalness={0.02} toneMapped={false} />
+        </instancedMesh>
+      </group>
+    );
+  }
+
   return (
-    <instancedMesh ref={meshRef} args={[null as any, null as any, 1000]} castShadow receiveShadow frustumCulled={false}>
+    <instancedMesh ref={dotMeshRef} args={[null as any, null as any, 1000]} castShadow receiveShadow frustumCulled={false}>
       <sphereGeometry args={[0.5, 16, 16]} />
       <meshStandardMaterial
         roughness={0.4}
@@ -166,7 +496,7 @@ function Orbs() {
 }
 
 export function GameScene() {
-  const { gameState, playerId, sessionMode, sendPlayerState, sendCollectOrb } = useGameStore();
+  const { gameState, playerId, sessionMode, currentRoomOrbStyle, sendPlayerState, sendCollectOrb } = useGameStore();
   const { camera } = useThree();
   const inputs = useRef({
     left: false,
@@ -540,7 +870,7 @@ export function GameScene() {
         fadeStrength={1}
       />
 
-      <Orbs />
+      <Orbs orbStyle={currentRoomOrbStyle} />
 
       {Object.values(gameState.players).map((player) => {
         if (player.state !== 'alive' || player.segments.length === 0) return null;
@@ -550,6 +880,7 @@ export function GameScene() {
             playerId={player.id}
             color={player.color}
             isLocal={player.id === playerId}
+            name={player.name}
           />
         );
       })}

@@ -5,13 +5,14 @@
 
 import { create } from 'zustand';
 import { io, Socket } from 'socket.io-client';
-import { GameState, InitPayload, LobbyInitPayload, RoomInfo, SpectateInitPayload } from '../shared/types';
+import { GameState, InitPayload, LobbyInitPayload, OrbVisualStyle, RoomInfo, SpectateInitPayload } from '../shared/types';
 import { sanitizeAvatarUrl, sanitizeNickname } from '../shared/security';
 
 type AuthIdentity = {
   userId: string;
   nickname: string;
   avatarUrl: string | null;
+  authToken: string | null;
 };
 
 type LaravelIdentityCandidate = {
@@ -20,11 +21,18 @@ type LaravelIdentityCandidate = {
   name?: unknown;
   avatar?: unknown;
   avatarUrl?: unknown;
+  token?: unknown;
+};
+
+type CursorStyleAuthCandidate = {
+  token?: unknown;
+  user?: LaravelIdentityCandidate;
 };
 
 declare global {
   interface Window {
     __LARAVEL_AUTH_USER__?: LaravelIdentityCandidate;
+    __CURSOR_STYLE_AUTH__?: CursorStyleAuthCandidate;
   }
 }
 
@@ -52,6 +60,7 @@ interface GameStore {
   gameState: GameState | null;
   playerId: string | null;
   currentRoomId: string | null;
+  currentRoomOrbStyle: OrbVisualStyle;
   sessionMode: 'lobby' | 'spectating' | 'playing';
   rooms: RoomInfo[];
   joinError: string | null;
@@ -80,6 +89,26 @@ function getStoredNickname() {
 function getLaravelIdentity(): AuthIdentity | null {
   if (typeof window === 'undefined') return null;
 
+  const cursorStyleAuth = window.__CURSOR_STYLE_AUTH__;
+  const cursorStyleUser = cursorStyleAuth?.user;
+  const cursorStyleToken = typeof cursorStyleAuth?.token === 'string' ? cursorStyleAuth.token.trim() : '';
+
+  if (cursorStyleUser && typeof cursorStyleUser === 'object') {
+    const userId = String(cursorStyleUser.id ?? '').trim();
+    if (userId) {
+      const preferredName = cursorStyleUser.nickname ?? cursorStyleUser.name;
+      const nickname = sanitizeNickname(preferredName, 'Snake');
+      const avatarUrl = sanitizeAvatarUrl(cursorStyleUser.avatarUrl ?? cursorStyleUser.avatar);
+
+      return {
+        userId,
+        nickname,
+        avatarUrl,
+        authToken: cursorStyleToken || null,
+      };
+    }
+  }
+
   const candidate = window.__LARAVEL_AUTH_USER__;
   if (!candidate || typeof candidate !== 'object') return null;
 
@@ -90,7 +119,14 @@ function getLaravelIdentity(): AuthIdentity | null {
   const nickname = sanitizeNickname(preferredName, 'Snake');
   const avatarUrl = sanitizeAvatarUrl(candidate.avatarUrl ?? candidate.avatar);
 
-  return { userId, nickname, avatarUrl };
+  const token = typeof candidate.token === 'string' ? candidate.token.trim() : '';
+
+  return {
+    userId,
+    nickname,
+    avatarUrl,
+    authToken: token || null,
+  };
 }
 
 export const useGameStore = create<GameStore>((set, get) => ({
@@ -98,6 +134,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   gameState: null,
   playerId: null,
   currentRoomId: null,
+  currentRoomOrbStyle: 'dot',
   sessionMode: 'lobby',
   rooms: [],
   joinError: null,
@@ -105,8 +142,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
   authIdentity: getLaravelIdentity(),
   connect: () => {
     if (get().socket) return;
-    
-    const socket = io();
+
+    const authIdentity = get().authIdentity;
+    const socket = io({
+      auth: authIdentity?.authToken ? { token: authIdentity.authToken } : undefined,
+    });
 
     socket.on('connect', () => {
       console.log('Connected to server');
@@ -121,6 +161,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       set({
         playerId: payload.id,
         currentRoomId: payload.roomId,
+        currentRoomOrbStyle: payload.orbStyle ?? 'dot',
         sessionMode: payload.mode ?? 'playing',
         joinError: null,
       });
@@ -130,6 +171,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       set({
         playerId: null,
         currentRoomId: payload.roomId,
+        currentRoomOrbStyle: payload.orbStyle ?? 'dot',
         sessionMode: 'spectating',
         joinError: null,
       });
@@ -140,6 +182,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       set({
         playerId: null,
         currentRoomId: null,
+        currentRoomOrbStyle: 'dot',
         sessionMode: 'lobby',
         gameState: null,
         joinError: null,
@@ -147,7 +190,17 @@ export const useGameStore = create<GameStore>((set, get) => ({
     });
 
     socket.on('rooms_update', (rooms: RoomInfo[]) => {
-      set({ rooms });
+      set((state) => {
+        let nextStyle = state.currentRoomOrbStyle;
+        if (state.currentRoomId) {
+          const currentRoom = rooms.find((room) => room.id === state.currentRoomId);
+          if (currentRoom) {
+            nextStyle = currentRoom.orbStyle;
+          }
+        }
+
+        return { rooms, currentRoomOrbStyle: nextStyle };
+      });
     });
 
     socket.on('join_error', (message: string) => {
@@ -194,6 +247,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
           nickname: safeNickname,
           avatarUrl: safeAvatarUrl ?? undefined,
           authUserId: authIdentity?.userId,
+          authToken: authIdentity?.authToken ?? undefined,
         },
       });
     }

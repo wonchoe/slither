@@ -9,6 +9,13 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { ExternalLink, Trophy } from 'lucide-react';
 import { WORLD_SIZE } from '../shared/types';
 import { sanitizeNickname } from '../shared/security';
+import leaderboardIcon from '../../leadersboard.png';
+
+const roomStyleLabels = {
+  dot: 'Neon Dots',
+  apple: 'Apples',
+  leaf: 'Leaves',
+} as const;
 
 function MiniMap() {
   const { gameState, playerId } = useGameStore();
@@ -77,8 +84,12 @@ export function UI() {
   const isAlive = player?.state === 'alive';
   const isDead = player?.state === 'dead';
   const isSpectating = sessionMode === 'spectating';
+  const isAuthenticated = Boolean(authIdentity);
   const currentRoom = currentRoomId ? rooms.find((room) => room.id === currentRoomId) : null;
   const normalizedDraft = useMemo(() => sanitizeNickname(nicknameDraft, 'Snake'), [nicknameDraft]);
+  const nicknameCounter = isAuthenticated
+    ? sanitizeNickname(authIdentity?.nickname, 'Snake').length
+    : normalizedDraft.length;
 
   const handleOpenNewTab = () => {
     window.open(window.location.href, '_blank');
@@ -94,6 +105,15 @@ export function UI() {
     if (firstAvailableRoom) {
       joinGame(firstAvailableRoom.id);
     }
+  };
+
+  const handleOpenLeaderboard = () => {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: 'cursor-style-open-leaderboard' }, '*');
+      return;
+    }
+
+    window.location.href = '/slither/leaderboard';
   };
 
   useEffect(() => {
@@ -134,6 +154,26 @@ export function UI() {
         
         {/* Controls Hint */}
         <div className="absolute left-1/2 -translate-x-1/2 top-0 flex gap-2 opacity-80 pointer-events-none hidden sm:flex">
+                  {authIdentity && (
+                    <div className="mb-3 flex items-center gap-3 rounded-xl border border-cyan-300/30 bg-slate-900/50 px-3 py-2">
+                      {authIdentity.avatarUrl ? (
+                        <img
+                          src={authIdentity.avatarUrl}
+                          alt={authIdentity.nickname}
+                          className="w-10 h-10 rounded-full object-cover"
+                          referrerPolicy="no-referrer"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 rounded-full bg-cyan-300/20 text-cyan-100 font-black flex items-center justify-center">
+                          {authIdentity.nickname.slice(0, 1).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-[11px] uppercase tracking-wider text-cyan-100/70">Signed in</div>
+                        <div className="text-sm text-white font-semibold truncate">{authIdentity.nickname}</div>
+                      </div>
+                    </div>
+                  )}
           <div className="flex items-center gap-2 text-xs font-mono text-white bg-white/5 px-3 py-1.5 rounded-full backdrop-blur-sm border border-white/10">
             <span className="font-bold bg-white/20 px-1.5 py-0.5 rounded text-white">A</span>
             <span className="font-bold bg-white/20 px-1.5 py-0.5 rounded text-white">D</span>
@@ -197,6 +237,18 @@ export function UI() {
               <div key={entry.id} className="flex justify-between items-center text-sm">
                 <div className="flex items-center gap-2 truncate">
                   <span className="text-white/40 w-4">{i + 1}.</span>
+                    {entry.avatarUrl ? (
+                      <img
+                        src={entry.avatarUrl}
+                        alt={entry.name}
+                        className="w-5 h-5 rounded-full object-cover"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      <div className="w-5 h-5 rounded-full bg-white/10 text-[10px] text-white/80 flex items-center justify-center font-bold">
+                        {entry.name.slice(0, 1).toUpperCase()}
+                      </div>
+                    )}
                   <span style={{ color: entry.color }} className="font-medium truncate max-w-[120px]">
                     {entry.name}
                   </span>
@@ -235,21 +287,43 @@ export function UI() {
                 </div>
               )}
 
-              {!isDead && (
+              {!isDead && isAuthenticated && (
+                <div className="w-full relative z-10 flex items-center gap-5 rounded-xl border border-cyan-300/30 bg-slate-900/45 px-3 py-2">
+                  {authIdentity?.avatarUrl ? (
+                    <img
+                      src={authIdentity.avatarUrl}
+                      alt={authIdentity.nickname}
+                      className="w-20 h-20 rounded-full object-cover"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <div className="w-20 h-20 rounded-full bg-cyan-300/20 text-cyan-100 text-2xl font-black flex items-center justify-center">
+                      {(isAuthenticated ? authIdentity?.nickname : normalizedDraft).slice(0, 1).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-[11px] uppercase tracking-wider text-cyan-100/70">Player</div>
+                    <div className="text-[19px] text-white font-semibold truncate">
+                      {isAuthenticated ? authIdentity?.nickname : normalizedDraft}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {!isDead && !isAuthenticated && (
                 <div className="w-full relative z-10">
                   <label className="text-xs uppercase tracking-wider text-cyan-100/80 font-semibold">Nickname</label>
                   <input
-                    value={authIdentity?.nickname ?? nicknameDraft}
+                    value={nicknameDraft}
                     onChange={(e) => setNicknameDraft(e.target.value)}
                     onBlur={handleNicknameBlur}
                     maxLength={24}
-                    disabled={Boolean(authIdentity)}
                     placeholder="Enter your nickname"
                     className="mt-2 w-full px-4 py-3 rounded-xl border border-cyan-300/30 bg-slate-950/60 text-white placeholder:text-white/40 outline-none focus:ring-2 focus:ring-cyan-300/50 disabled:opacity-60 disabled:cursor-not-allowed"
                   />
                   <div className="mt-1 text-xs text-white/60 flex justify-between">
-                    <span>{authIdentity ? 'Nickname from authenticated profile' : 'Only letters, numbers, _, -, . are allowed'}</span>
-                    <span>{normalizedDraft.length}/20</span>
+                    <span>Only letters, numbers, _, -, . are allowed</span>
+                    <span>{nicknameCounter}/20</span>
                   </div>
                 </div>
               )}
@@ -261,7 +335,10 @@ export function UI() {
               )}
 
               {!isDead && (
-                <div className="w-full flex flex-col gap-2 max-h-64 overflow-y-auto pr-1 neon-scrollbar relative z-10">
+                <div
+                  className="w-full flex flex-col gap-2 max-h-64 overflow-y-auto pr-1 neon-scrollbar relative z-10 pointer-events-auto"
+                  onWheel={(event) => event.stopPropagation()}
+                >
                   {rooms.map((room) => {
                     const isFull = room.currentPlayers >= room.maxPlayers;
                     return (
@@ -270,7 +347,12 @@ export function UI() {
                         className="w-full px-4 py-3 rounded-xl border border-cyan-200/20 bg-white/5 text-left"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-white font-bold">{room.name}</span>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-white font-bold truncate">{room.name}</span>
+                            <span className="text-[10px] px-2 py-0.5 rounded-full border border-cyan-200/30 text-cyan-100/90 bg-cyan-300/10 whitespace-nowrap">
+                              {roomStyleLabels[room.orbStyle]}
+                            </span>
+                          </div>
                           <span className="text-xs font-mono text-cyan-100/80 whitespace-nowrap">{room.currentPlayers}/{room.maxPlayers} players</span>
                         </div>
                         <div className="text-xs mt-1 text-white/70 min-h-4">
@@ -307,6 +389,22 @@ export function UI() {
                     <div className="text-center text-sm text-white/70 py-3">Loading rooms...</div>
                   )}
                 </div>
+              )}
+
+              {!isDead && (
+                <button
+                  onClick={handleOpenLeaderboard}
+                  className="w-full relative z-10 flex items-center justify-center gap-3 px-4 py-3 rounded-xl bg-cyan-300/15 border border-cyan-200/35 text-cyan-50 font-black hover:bg-cyan-300/25 transition-colors"
+                  style={{ height: '100px' }}
+                >
+                  <img
+                    src={leaderboardIcon}
+                    alt="Leaderboard"
+                    className="rounded-lg object-cover"
+                    style={{ width: '100px', height: '100px' }}
+                  />
+                  <span className="tracking-wide">LEADERBOARD</span>
+                </button>
               )}
 
               {isDead && (
